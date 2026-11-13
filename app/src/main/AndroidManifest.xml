@@ -135,6 +135,11 @@
             android:name=".widget.ReminderListWidgetService"
             android:permission="android.permission.BIND_REMOTEVIEWS"
             android:exported="false" />
+
+        <!-- 每日午夜跨天刷新小组件（显式 PendingIntent 触发，无需 intent-filter） -->
+        <receiver
+            android:name=".widget.WidgetRefreshReceiver"
+            android:exported="false" />
     </application>
 
 </manifest>

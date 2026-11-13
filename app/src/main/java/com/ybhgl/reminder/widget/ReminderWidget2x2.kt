@@ -32,6 +32,8 @@ class ReminderWidget2x2 : AppWidgetProvider() {
     }
 
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+        // 首次添加/系统更新时确保跨天刷新闹钟已挂上（含第一个小组件的场景）
+        WidgetRefreshScheduler.scheduleNextMidnight(context)
         val repository = (context.applicationContext as ReminderApplication).container.reminderRepository
         val pendingResult = goAsync()
 
