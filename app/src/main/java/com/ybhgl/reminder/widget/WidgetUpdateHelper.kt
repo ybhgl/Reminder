@@ -57,6 +57,9 @@ data class WidgetDisplayInfo(
 
 object WidgetUpdateHelper {
 
+    /** 2x2 卡片钳方形时可信的最小边长（= widget_info_2x2.xml 声明的 minWidth/minHeight） */
+    private const val MIN_SQUARE_SIDE_DP = 110f
+
     fun getFeaturedReminder(items: List<ReminderItem>): ReminderItem? {
         if (items.isEmpty()) return null
         val pinned = items.filter { it.isPinned }
@@ -267,13 +270,23 @@ object WidgetUpdateHelper {
     }
 
     /**
-     * 获取小组件的尺寸（dp）
+     * 获取小组件的当前尺寸（dp）。
+     *
+     * ColorOS/realme UI 实测（Android 14）：`OPTION_APPWIDGET_MIN_HEIGHT` 被写成"最小可缩放高度"
+     * （2x2 实测 25dp，拉大后 67dp），并不是当前高度；直接 min(MIN_WIDTH, MIN_HEIGHT) 会把卡片
+     * 钳成一块极小方块。实测 `OPTION_APPWIDGET_SIZES` 的首项与当前单元格尺寸一致，故优先使用它；
+     * 退化路径只借用 MIN_WIDTH 与 MAX_HEIGHT（这两项在 realme 上是正确的当前值），
+     * 避开 MIN_HEIGHT 的坑。
      */
     fun getWidgetCellSize(appWidgetManager: AppWidgetManager, appWidgetId: Int): Pair<Float, Float> {
         val options = appWidgetManager.getAppWidgetOptions(appWidgetId)
+        options.getParcelableArrayList<android.util.SizeF>(AppWidgetManager.OPTION_APPWIDGET_SIZES)
+            ?.firstOrNull()
+            ?.let { return Pair(it.width, it.height) }
         val widthDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 220).toFloat()
         val heightDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 220).toFloat()
-        return Pair(widthDp, heightDp)
+        val maxHeightDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, -1)
+        return if (maxHeightDp > 0) Pair(widthDp, maxHeightDp.toFloat()) else Pair(widthDp, heightDp)
     }
 
     /**
@@ -281,10 +294,10 @@ object WidgetUpdateHelper {
      *
      * 部分 OEM 桌面（MIUI/EMUI/ColorOS 等）网格单元格高>宽，2x2 区域天然呈长方形，
      * App 无法改变桌面给定的边界，只能把卡片钳成 side=min(宽,高) 的正方形并居中透出壁纸。
-     * - API 31+：setViewLayoutWidth/Height 精确钳制；
+     * - API 31+：setViewLayoutWidth/Height 精确钳制（单位 DIP，桌面按 AOSP 标准换算）；
      * - API 28~30：反射 setMinimumWidth/Height 保证下限，高度由响应式字号撑到接近方形（近似方形）。
      *
-     * @return 正方形边长（dp）；0 = 拿不到有效尺寸（保持铺满的旧行为）
+     * @return 正方形边长（dp）；0 = 尺寸不可信（放弃钳制，保持铺满）
      */
     fun apply2x2SquareCard(
         context: Context,
@@ -294,12 +307,14 @@ object WidgetUpdateHelper {
     ): Float {
         val (widthDp, heightDp) = getWidgetCellSize(appWidgetManager, appWidgetId)
         val sideDp = min(widthDp, heightDp)
-        if (sideDp <= 0f) return 0f
+        // 小于声明的最小尺寸说明桌面给的值不可信（如 ColorOS 的最小可缩放高度），
+        // 此时宁可铺满也不要钳成小方块
+        if (sideDp < MIN_SQUARE_SIDE_DP) return 0f
+        val sidePx = (sideDp * context.resources.displayMetrics.density).toInt()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             views.setViewLayoutWidth(R.id.widget_2x2_card, sideDp, TypedValue.COMPLEX_UNIT_DIP)
             views.setViewLayoutHeight(R.id.widget_2x2_card, sideDp, TypedValue.COMPLEX_UNIT_DIP)
         }
-        val sidePx = (sideDp * context.resources.displayMetrics.density).toInt()
         views.setInt(R.id.widget_2x2_card, "setMinimumWidth", sidePx)
         views.setInt(R.id.widget_2x2_card, "setMinimumHeight", sidePx)
         return sideDp
@@ -713,13 +728,15 @@ object WidgetUpdateHelper {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             // 顶栏/底栏容器高度按比例钉死（34dp=15sp 行高+16dp 边距；32dp=13sp 行高+16dp 边距，
             // scale=1 与 XML 观感一致）；栏内文字靠 center gravity 在钉出的空间里居中
-            views.setViewLayoutHeight(R.id.widget_2x2_header, 34f * sizeScale, TypedValue.COMPLEX_UNIT_DIP)
-            views.setViewLayoutHeight(R.id.widget_2x2_footer, 32f * sizeScale, TypedValue.COMPLEX_UNIT_DIP)
+            // 与卡片钳制同口径：统一 PX 自行换算（realme UI 把 DIP 数值当 px 处理）
+            val density = context.resources.displayMetrics.density
+            views.setViewLayoutHeight(R.id.widget_2x2_header, 34f * sizeScale * density, TypedValue.COMPLEX_UNIT_PX)
+            views.setViewLayoutHeight(R.id.widget_2x2_footer, 32f * sizeScale * density, TypedValue.COMPLEX_UNIT_PX)
             // setViewPadding 已被实机证伪（HyperOS 丢弃，XML 固定 12dp 不随缩放）→
             // 用同族已生效的 setViewLayoutMargin 补差值：总留白 = XML 12dp + margin (12·scale−12)
-            val extraPadH = (12f * (sizeScale - 1f)).coerceAtLeast(0f)
-            views.setViewLayoutMargin(R.id.widget_2x2_header_title, RemoteViews.MARGIN_START, extraPadH, TypedValue.COMPLEX_UNIT_DIP)
-            views.setViewLayoutMargin(R.id.widget_2x2_header_title, RemoteViews.MARGIN_END, extraPadH, TypedValue.COMPLEX_UNIT_DIP)
+            val extraPadH = (12f * (sizeScale - 1f)).coerceAtLeast(0f) * density
+            views.setViewLayoutMargin(R.id.widget_2x2_header_title, RemoteViews.MARGIN_START, extraPadH, TypedValue.COMPLEX_UNIT_PX)
+            views.setViewLayoutMargin(R.id.widget_2x2_header_title, RemoteViews.MARGIN_END, extraPadH, TypedValue.COMPLEX_UNIT_PX)
         }
 
         if (featured != null) {
