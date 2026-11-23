@@ -2,6 +2,7 @@ package com.ybhgl.reminder.ui.theme
 
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -386,6 +387,36 @@ private val MonochromeDarkColorScheme = darkColorScheme(
     surfaceContainerHigh = Color(0xFF242628)
 )
 
+/**
+ * 补齐自定义 ColorScheme 未覆盖的色槽。
+ *
+ * 九套内置配色只显式定义了 [ColorScheme.surfaceContainerLow] 与
+ * [ColorScheme.surfaceContainerHigh]，其余 surface 容器槽若留空，Material 3 会回落到
+ * 基线紫色（如浅色 surfaceContainerHighest = 0xFFE6E0E9），导致切换主题后黄历信息卡、
+ * 释义气泡等仍是淡紫。这里以已定义的两端为锚点插值/外推，让所有 surface 槽位随主题走；
+ * outline 系列同理从 onSurfaceVariant 向 surface 混合派生（比例贴近 M3 基线观感）。
+ */
+private fun ColorScheme.withDerivedSurfaceColors(surfaceTint: Color): ColorScheme {
+    // fraction 允许 >1：沿 low → high 方向外推，保持比 surfaceContainerHigh 更高的层次
+    fun mix(a: Color, b: Color, fraction: Float): Color {
+        fun channel(from: Float, to: Float) = (from + (to - from) * fraction).coerceIn(0f, 1f)
+        return Color(
+            red = channel(a.red, b.red),
+            green = channel(a.green, b.green),
+            blue = channel(a.blue, b.blue),
+            alpha = channel(a.alpha, b.alpha)
+        )
+    }
+    return copy(
+        surfaceContainerLowest = mix(surface, surfaceContainerLow, 0.5f),
+        surfaceContainer = mix(surfaceContainerLow, surfaceContainerHigh, 0.25f),
+        surfaceContainerHighest = mix(surfaceContainerLow, surfaceContainerHigh, 1.25f),
+        outline = mix(onSurfaceVariant, surface, 0.35f),
+        outlineVariant = mix(onSurfaceVariant, surface, 0.7f),
+        surfaceTint = surfaceTint
+    )
+}
+
 val LocalAppDarkTheme = staticCompositionLocalOf { false }
 val LocalCardColoringEnabled = staticCompositionLocalOf { true }
 
@@ -441,7 +472,7 @@ fun ReminderTheme(
         }
     }
 
-    val colorScheme = if (usePureBlack && darkTheme) {
+    val themedColorScheme = if (usePureBlack && darkTheme) {
         baseColorScheme.copy(
             background = Color.Black,
             surface = Color(0xFF050505),
@@ -451,6 +482,10 @@ fun ReminderTheme(
     } else {
         baseColorScheme
     }
+    // 纯黑模式的显式 tint 必须保留；其余情况让 surfaceTint 跟随当前 primary
+    val colorScheme = themedColorScheme.withDerivedSurfaceColors(
+        surfaceTint = if (usePureBlack && darkTheme) Color.Black else themedColorScheme.primary
+    )
 
     val view = LocalView.current
     if (!view.isInEditMode) {
