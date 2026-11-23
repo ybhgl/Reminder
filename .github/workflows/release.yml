@@ -112,7 +112,10 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       # =========================================================================
-      # 步骤 3：新增翻译步骤，自动将英文 Commit 翻译成中文，同时保留 Markdown 结构
+      # 步骤 3：将英文 Commit 翻译成中文，同时保留 Markdown 结构
+      # 修复说明：mikepenz 插件默认 commit_template 为 '- #{{TITLE}}'，生成的条目
+      # 以 '- ' 开头；原脚本只判断 '*' 前缀，导致所有行被跳过、翻译从未生效。
+      # 这里改为同时兼容 '- ' 与 '* ' 两种列表前缀。
       # =========================================================================
       - name: Translate Changelog to Chinese
         id: translate_changelog
@@ -145,14 +148,15 @@ jobs:
 
           def process_line(line):
               stripped = line.strip()
-              # 我们只翻译 Commit 行（通常以 '*' 开头），跳过标题行和空白行
-              if not stripped.startswith('*'):
+              # 只翻译 Commit 条目行：mikepenz 默认以 '- ' 开头，兼容 '* '；
+              # 跳过标题行('##')、说明文字与空白行。
+              if not (stripped.startswith('- ') or stripped.startswith('* ')):
                   return line
-              
+
               # 1. 提取行首空格
               leading_spaces = line[:len(line) - len(line.lstrip())]
-              content = stripped[1:].strip()
-              
+              content = stripped[2:].strip() if stripped.startswith('- ') else stripped[1:].strip()
+
               # 2. 提取并保留规范前缀（例如 "feat(auth): " 或 "fix: "）
               prefix = ""
               if ": " in content:
@@ -162,12 +166,12 @@ jobs:
                   if len(left) < 30 and ' ' not in left.replace('(', '').replace(')', ''):
                       prefix = left + ": "
                       content = parts[1]
-                      
+
               # 3. 提取并保留行尾的 PR 链接/作者（例如 " (#123) @user"）
               suffix = ""
               pr_match = re.search(r'\s+\(#\d+\)', content)
               user_match = re.search(r'\s+@[a-zA-Z0-9\-_\/]+', content)
-              
+
               suffix_start_idx = len(content)
               if pr_match and user_match:
                   suffix_start_idx = min(pr_match.start(), user_match.start())
@@ -175,16 +179,17 @@ jobs:
                   suffix_start_idx = pr_match.start()
               elif user_match:
                   suffix_start_idx = user_match.start()
-                  
+
               if suffix_start_idx < len(content):
                   suffix = content[suffix_start_idx:]
                   content = content[:suffix_start_idx]
-                  
+
               # 4. 翻译核心英文消息，并重新拼接
               message = content.strip()
               if message:
                   translated = translate_text(message)
-                  return f"{leading_spaces}* {prefix}{translated}{suffix}\n"
+                  bullet = '- ' if stripped.startswith('- ') else '* '
+                  return f"{leading_spaces}{bullet}{prefix}{translated}{suffix}\n"
               return line
 
           # 读取并翻译所有行
